@@ -5,7 +5,18 @@ const messageSchema = new mongoose.Schema({
     senderId: { type: String, required: true },
     receiverId: { type: String, required: true },
     text: { type: String, required: true },
-    timestamp: { type: Date, default: Date.now }
+    timestamp: { type: Date, default: Date.now },
+    replyTo: {
+        id: { type: String, default: null },
+        text: { type: String, default: null },
+        senderName: { type: String, default: null }
+    },
+    reactions: [
+        {
+            userId: { type: String, required: true },
+            emoji: { type: String, required: true }
+        }
+    ]
 });
 
 const Message = mongoose.model('Message', messageSchema);

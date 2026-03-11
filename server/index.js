@@ -28,7 +28,7 @@ const io = new Server(server, {
 dns.setServers(['8.8.8.8', '8.8.4.4']);
 
 // Connect to MongoDB
-const mongoURI = process.env.MONGO_URI || 'mongodb://localhost:27017/chat_bot_db';
+const mongoURI = process.env.MONGO_URI;
 mongoose.connect(mongoURI)
     .then(() => console.log('Connected to MongoDB'))
     .catch((err) => console.error('MongoDB connection error:', err));
@@ -55,7 +55,7 @@ app.post('/register', async (req, res) => {
             id: Date.now().toString(),
             name,
             email,
-            password // Storing in plain text locally for prototyping
+            password
         });
 
         await newUser.save();
@@ -171,17 +171,20 @@ io.on('connection', (socket) => {
 
     // Private Messaging
     socket.on('private_message', async (payload) => {
-        const { senderId, receiverId, text } = payload;
+        const { id, senderId, receiverId, text, replyTo } = payload;
 
         try {
             // Save to MongoDB
             const newMessage = new Message({
-                id: Date.now().toString(),
+                id: id || Date.now().toString(),
                 senderId,
                 receiverId,
-                text
+                text,
+                ...(replyTo ? { replyTo } : {})
             });
+            console.log('📝 Saving new message with ID:', newMessage.id);
             await newMessage.save();
+            console.log('✅ Message saved successfully');
 
             // Only emit to receiver — sender uses optimistic UI (no echo needed)
             const targetSocketId = userSockets.get(receiverId);
@@ -190,6 +193,54 @@ io.on('connection', (socket) => {
             }
         } catch (error) {
             console.error('Error saving private message:', error);
+        }
+    });
+
+    // Message Reactions
+    socket.on('message_reaction', async (payload) => {
+        const { messageId, userId, emoji, receiverId } = payload;
+        console.log('✨ Received reaction request:', { messageId, userId, emoji });
+
+        try {
+            const message = await Message.findOne({ id: messageId });
+            console.log('🔍 Finding message in DB:', messageId, message ? 'Found' : 'NOT Found');
+            if (message) {
+                if (!message.reactions) message.reactions = [];
+
+                // Toggle reaction: if user already reacted with the same emoji, remove it.
+                // If they reacted with a different emoji, update it.
+                const existingIndex = message.reactions.findIndex(r => r.userId === userId);
+
+                if (existingIndex > -1) {
+                    if (message.reactions[existingIndex].emoji === emoji) {
+                        console.log('🔄 Toggling reaction OFF');
+                        message.reactions.splice(existingIndex, 1);
+                    } else {
+                        console.log('🔄 Updating reaction emoji');
+                        message.reactions[existingIndex].emoji = emoji;
+                    }
+                } else {
+                    console.log('➕ Adding new reaction');
+                    message.reactions.push({ userId, emoji });
+                }
+
+                await message.save();
+                console.log('💾 Reaction saved successfully');
+
+                // Broadcast updated reactions to both sender and receiver
+                // (sender also needs it to sync if they have multiple tabs open)
+                const targetSocketId = userSockets.get(receiverId);
+                const senderSocketId = userSockets.get(userId);
+
+                if (targetSocketId) {
+                    io.to(targetSocketId).emit('update_message_reaction', { messageId, reactions: message.reactions });
+                }
+                if (senderSocketId && senderSocketId !== socket.id) {
+                    io.to(senderSocketId).emit('update_message_reaction', { messageId, reactions: message.reactions });
+                }
+            }
+        } catch (error) {
+            console.error('Error handling message reaction:', error);
         }
     });
 
