@@ -244,6 +244,65 @@ io.on('connection', (socket) => {
         }
     });
 
+    // Delete Message (Soft Delete)
+    socket.on('delete_message', async (payload) => {
+        const { messageId, userId, receiverId } = payload;
+        console.log('🗑️ Received delete request:', { messageId, userId });
+
+        try {
+            const message = await Message.findOne({ id: messageId });
+            if (message && message.senderId === userId) {
+                // Soft delete by clearing text, removing reactions, tracking state
+                message.isDeleted = true;
+                message.text = 'This message was deleted';
+                message.reactions = []; 
+                message.isEdited = false;
+                await message.save();
+                console.log('✅ Message marked as deleted successfully');
+
+                const targetSocketId = userSockets.get(receiverId);
+                const senderSocketId = userSockets.get(userId);
+
+                if (targetSocketId) {
+                    io.to(targetSocketId).emit('message_soft_deleted', { messageId, text: message.text });
+                }
+                if (senderSocketId && senderSocketId !== socket.id) {
+                    io.to(senderSocketId).emit('message_soft_deleted', { messageId, text: message.text });
+                }
+            }
+        } catch (error) {
+            console.error('Error deleting message:', error);
+        }
+    });
+
+    // Edit Message
+    socket.on('edit_message', async (payload) => {
+        const { messageId, userId, receiverId, newText } = payload;
+        console.log('✏️ Received edit request:', { messageId, userId, newText });
+
+        try {
+            const message = await Message.findOne({ id: messageId });
+            if (message && message.senderId === userId) {
+                message.text = newText;
+                message.isEdited = true;
+                await message.save();
+                console.log('✅ Message edited successfully');
+
+                const targetSocketId = userSockets.get(receiverId);
+                const senderSocketId = userSockets.get(userId);
+
+                if (targetSocketId) {
+                    io.to(targetSocketId).emit('message_edited', { messageId, text: newText, isEdited: true });
+                }
+                if (senderSocketId && senderSocketId !== socket.id) {
+                    io.to(senderSocketId).emit('message_edited', { messageId, text: newText, isEdited: true });
+                }
+            }
+        } catch (error) {
+            console.error('Error editing message:', error);
+        }
+    });
+
     // Global broadcast (legacy component)
     socket.on('send_message', (data) => {
         socket.broadcast.emit('receive_message', data);

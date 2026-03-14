@@ -16,7 +16,9 @@ const messageSchema = new mongoose.Schema({
             userId: { type: String, required: true },
             emoji: { type: String, required: true }
         }
-    ]
+    ],
+    isEdited: { type: Boolean, default: false },
+    isDeleted: { type: Boolean, default: false }
 });
 
 const Message = mongoose.model('Message', messageSchema);
